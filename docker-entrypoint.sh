@@ -10,6 +10,15 @@ if [ ! -z "$OSC_HOSTNAME" ]; then
     echo "Setting CORS_ORIGIN to $CORS_ORIGIN"
   fi
 
+  # Requests arrive through the platform ingress, so without this every client
+  # shares the ingress address and one rate-limit budget. Only private network
+  # ranges are trusted, not "true", so that public clients cannot spoof
+  # X-Forwarded-For. Set TRUST_PROXY=false to turn it off.
+  if [ -z "$TRUST_PROXY" ]; then
+    export TRUST_PROXY="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    echo "Setting TRUST_PROXY to $TRUST_PROXY"
+  fi
+
   # Extract environment from auto.{env}.osaas.io format
   if [ -z "$OSC_ENVIRONMENT" ]; then
     OSC_ENVIRONMENT=$(echo "$OSC_HOSTNAME" | sed 's/.*auto\.\(.*\)\.osaas\.io/\1/')
