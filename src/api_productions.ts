@@ -33,6 +33,7 @@ import { ProductionManager } from './production_manager';
 import { ISmbProtocol, SmbEndpointActionError, SmbProtocol } from './smb';
 import { requireApiKey } from './auth';
 import { getRoleFeatures, resolveRoleFromPassword } from './roles';
+import { RATE_LIMITS, RATE_LIMIT_TIME_WINDOW } from './config/rate-limits';
 
 export interface ApiProductionsOptions {
   smbServerBaseUrl: string;
@@ -539,8 +540,10 @@ const apiProductions: FastifyPluginCallback<ApiProductionsOptions> = (
       },
       config: {
         rateLimit: {
-          max: 90,
-          timeWindow: '1 minute',
+          // Shared per-instance budget (#470): frontend polls this route once a
+          // second per session; sized for a whole crew. See config/rate-limits.ts.
+          max: RATE_LIMITS.line,
+          timeWindow: RATE_LIMIT_TIME_WINDOW,
           hook: 'onRequest',
           errorResponseBuilder: (_req, context) => {
             return {
@@ -951,8 +954,10 @@ const apiProductions: FastifyPluginCallback<ApiProductionsOptions> = (
       },
       config: {
         rateLimit: {
-          max: 10,
-          timeWindow: '1 minute',
+          // Shared per-instance budget (#470): one request per join; sized to
+          // let a whole crew join within a minute. See config/rate-limits.ts.
+          max: RATE_LIMITS.join,
+          timeWindow: RATE_LIMIT_TIME_WINDOW,
           hook: 'onRequest',
           errorResponseBuilder: (_req, context) => {
             return {
@@ -1356,8 +1361,11 @@ const apiProductions: FastifyPluginCallback<ApiProductionsOptions> = (
       },
       config: {
         rateLimit: {
-          max: 10,
-          timeWindow: '1 minute',
+          // Shared per-instance budget (#470): long-poll re-issued on every
+          // instance-wide users:change, so a join storm scales with crew size;
+          // sized like the line route. See config/rate-limits.ts.
+          max: RATE_LIMITS.participants,
+          timeWindow: RATE_LIMIT_TIME_WINDOW,
           hook: 'onRequest',
           errorResponseBuilder: (_req, context) => {
             return {
@@ -1546,8 +1554,10 @@ const apiProductions: FastifyPluginCallback<ApiProductionsOptions> = (
       },
       config: {
         rateLimit: {
-          max: 10,
-          timeWindow: '1 minute',
+          // Shared per-instance budget (#470): heartbeat every 10s per session;
+          // sized for a whole crew. See config/rate-limits.ts.
+          max: RATE_LIMITS.heartbeat,
+          timeWindow: RATE_LIMIT_TIME_WINDOW,
           hook: 'onRequest',
           errorResponseBuilder: (_req, context) => {
             return {
