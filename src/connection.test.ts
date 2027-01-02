@@ -449,4 +449,107 @@ describe('Connection', () => {
       }
     });
   });
+
+  // ── SMB payload-types[] endpoint-description format (issue #471) ──────
+  //
+  // SMB builds after Feb 2024 (finos/SymphonyMediaBridge#352) replaced the
+  // single `audio['payload-type']` object with a `payload-types[]` array. The
+  // manager used to read only the singular field, so a post-Feb-2024 bridge
+  // produced `TypeError: Cannot read properties of undefined (reading 'id')`
+  // in addIngestMids. These tests cover both the new array shape and the
+  // legacy single-object shape.
+
+  describe('audio payload-types[] (post-Feb-2024 SMB)', () => {
+    it('should read the payload-type from the payload-types[] array when the singular field is absent', () => {
+      // New SMB emits `payload-types` and omits `payload-type`. The cast
+      // represents the wire shape the (still singular-typed) interface does
+      // not model as the only field.
+      const endpoint = createEndpointDescription({
+        audio: {
+          ssrcs: [],
+          'payload-types': [
+            {
+              id: 111,
+              name: 'opus',
+              clockrate: 48000,
+              channels: 2,
+              parameters: {} as any
+            }
+          ],
+          'rtp-hdrexts': []
+        } as any
+      });
+
+      const conn = new Connection(
+        'res-1',
+        createMediaStreams([
+          { ssrc: '1001', cname: 'cn1', mslabel: 'ms1', label: 'lbl1' }
+        ]),
+        endpoint,
+        'ep-1'
+      );
+
+      // Must not throw (previously TypeError on undefined payload-type).
+      const offer = conn.createOffer();
+      const audioMedia = offer.media[1];
+
+      expect(audioMedia.type).toBe('audio');
+      expect(audioMedia.payloads).toBe('111');
+      expect(audioMedia.rtp).toEqual([
+        {
+          payload: 111,
+          codec: 'opus',
+          rate: 48000,
+          encoding: 2
+        }
+      ]);
+    });
+
+    it('should prefer the payload-types[] array over a legacy payload-type when both are present', () => {
+      const endpoint = createEndpointDescription();
+      // Legacy singular field carries a decoy PT; the array carries the real one.
+      endpoint.audio['payload-types'] = [
+        {
+          id: 96,
+          name: 'opus',
+          clockrate: 48000,
+          channels: 2,
+          parameters: {} as any
+        }
+      ];
+
+      const conn = new Connection(
+        'res-1',
+        createMediaStreams([
+          { ssrc: '1001', cname: 'cn1', mslabel: 'ms1', label: 'lbl1' }
+        ]),
+        endpoint,
+        'ep-1'
+      );
+
+      const offer = conn.createOffer();
+      const audioMedia = offer.media[1];
+
+      expect(audioMedia.payloads).toBe('96');
+      expect(audioMedia.rtp[0].payload).toBe(96);
+    });
+
+    it('should still read the legacy singular payload-type when no payload-types[] array is present', () => {
+      // Default fixture uses the legacy shape (singular `payload-type`, PT 111).
+      const conn = new Connection(
+        'res-1',
+        createMediaStreams([
+          { ssrc: '1001', cname: 'cn1', mslabel: 'ms1', label: 'lbl1' }
+        ]),
+        createEndpointDescription(),
+        'ep-1'
+      );
+
+      const offer = conn.createOffer();
+      const audioMedia = offer.media[1];
+
+      expect(audioMedia.payloads).toBe('111');
+      expect(audioMedia.rtp[0].payload).toBe(111);
+    });
+  });
 });

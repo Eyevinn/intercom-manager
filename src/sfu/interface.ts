@@ -79,6 +79,7 @@ export interface SfuEndpointDescription {
   audio: {
     ssrcs: number[];
     'payload-type': AudioSmbPayloadType;
+    'payload-types'?: AudioSmbPayloadType[];
     'rtp-hdrexts': SfuRtpHeaderExtension[];
   };
   video?: {

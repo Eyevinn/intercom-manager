@@ -315,7 +315,18 @@ export class CoreFunctions {
               'or malformed audio m-line cannot be configured.'
           );
         }
-        endpoint.audio['payload-type'].id = media.rtp[0].payload;
+        // SMB builds after Feb 2024 (finos/SymphonyMediaBridge#352) emit a
+        // `payload-types` array instead of a single `payload-type` object.
+        // Resolve whichever shape the bridge sent (array first) and sync its id.
+        const audioPayloadType =
+          endpoint.audio['payload-types']?.[0] ??
+          endpoint.audio['payload-type'];
+        if (!audioPayloadType) {
+          throw new Error(
+            'Audio endpoint-description has no payload-type or payload-types[]'
+          );
+        }
+        audioPayloadType.id = media.rtp[0].payload;
         endpoint.audio['rtp-hdrexts'] = [];
         media.ext?.forEach((ext: RtpHeaderExt) =>
           endpoint.audio['rtp-hdrexts'].push({

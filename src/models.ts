@@ -196,6 +196,7 @@ export const SmbEndpointDescription = Type.Object({
   audio: Type.Object({
     ssrcs: Type.Array(Type.Number()),
     'payload-type': AudioSmbPayloadType,
+    'payload-types': Type.Optional(Type.Array(AudioSmbPayloadType)),
     'rtp-hdrexts': Type.Array(SmbRtpHeaderExtension)
   }),
 
