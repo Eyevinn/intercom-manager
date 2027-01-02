@@ -1530,17 +1530,27 @@ const apiProductions: FastifyPluginCallback<ApiProductionsOptions> = (
 
   fastify.get<{
     Params: { sessionId: string };
-    Reply: string;
+    Reply: string | { reason: 'removed'; message: string };
   }>(
     '/heartbeat/:sessionId',
     {
       schema: {
-        description: 'Update user session lastSeen',
+        description:
+          'Update user session lastSeen. A 410 with a JSON body where reason ' +
+          'is "removed" means the participant was deliberately disconnected ' +
+          'and should not rejoin automatically. Any other 410 means the ' +
+          'session was not found.',
         params: SessionIdParams,
         response: {
           200: Type.String(),
           400: Type.String(),
-          410: Type.String(),
+          410: Type.Union([
+            Type.Object({
+              reason: Type.Literal('removed'),
+              message: Type.String()
+            }),
+            Type.String()
+          ]),
           429: Type.Object({ error: Type.String() })
         }
       },
@@ -1565,6 +1575,11 @@ const apiProductions: FastifyPluginCallback<ApiProductionsOptions> = (
       const status = await productionManager.updateUserLastSeen(sessionId);
       if (status) {
         reply.code(200).send('ok');
+      } else if (productionManager.isSessionRemoved(sessionId)) {
+        reply.code(410).send({
+          reason: 'removed',
+          message: `User session id "${sessionId}" was removed.`
+        });
       } else {
         reply.code(410).send(`User session id "${sessionId}" not found.`);
       }

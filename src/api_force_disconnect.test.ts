@@ -250,4 +250,107 @@ describe('POST /production/:id/line/:lineId/participants/:sessionId/disconnect',
 
     deleteEndpointSpy.mockRestore();
   });
+
+  describe('heartbeat after removal', () => {
+    // Heartbeat cadence used by the client.
+    const HEARTBEAT_INTERVAL_MS = 10_000;
+
+    const heartbeat = (sessionId: string) =>
+      server.inject({
+        method: 'GET',
+        url: `/api/v1/heartbeat/${sessionId}`
+      });
+
+    const kick = (sessionId: string) =>
+      server.inject({
+        method: 'POST',
+        url: `/api/v1/production/1/line/1/participants/${sessionId}/disconnect`
+      });
+
+    // The rate limiter and tombstones outlive a single test, so each test
+    // uses its own session id.
+    afterEach(() => {
+      jest.restoreAllMocks();
+      mockDbManager.updateSession.mockResolvedValue(true);
+    });
+
+    const advanceClock = (ms: number) => {
+      const later = Date.now() + ms;
+      jest.spyOn(Date, 'now').mockReturnValue(later);
+    };
+
+    it('tells a kicked client that it was removed', async () => {
+      await kick('kicked-1');
+      mockDbManager.updateSession.mockResolvedValue(false);
+
+      const response = await heartbeat('kicked-1');
+
+      expect(response.statusCode).toBe(410);
+      expect(response.json()).toEqual({
+        reason: 'removed',
+        message: 'User session id "kicked-1" was removed.'
+      });
+    });
+
+    it('still reports removal after a heartbeat interval', async () => {
+      await kick('kicked-2');
+      advanceClock(2 * HEARTBEAT_INTERVAL_MS);
+
+      const response = await heartbeat('kicked-2');
+
+      expect(response.statusCode).toBe(410);
+      expect(response.json().reason).toBe('removed');
+    });
+
+    it('forgets the removal once the tombstone has expired', async () => {
+      await kick('kicked-3');
+      advanceClock(5 * 60_000);
+      mockDbManager.updateSession.mockResolvedValue(false);
+
+      const response = await heartbeat('kicked-3');
+
+      expect(response.statusCode).toBe(410);
+      expect(response.body).toBe('User session id "kicked-3" not found.');
+    });
+
+    it('returns the plain 410 string for an unknown session', async () => {
+      mockDbManager.updateSession.mockResolvedValue(false);
+
+      const response = await heartbeat('never-seen');
+
+      expect(response.statusCode).toBe(410);
+      expect(response.body).toBe('User session id "never-seen" not found.');
+    });
+
+    it('does not revive a removed session on a late heartbeat', async () => {
+      await kick('kicked-4');
+
+      const response = await heartbeat('kicked-4');
+
+      expect(response.statusCode).toBe(410);
+      expect(mockDbManager.updateSession).not.toHaveBeenCalled();
+    });
+
+    it('reports removal to a heartbeat that races the delete', async () => {
+      let finishDelete: (ok: boolean) => void = () => undefined;
+      mockDbManager.deleteUserSession.mockImplementationOnce(
+        () => new Promise<boolean>((resolve) => (finishDelete = resolve))
+      );
+      const disconnected = productionManager.disconnectUserSession('kicked-5');
+
+      const response = await heartbeat('kicked-5');
+      finishDelete(true);
+      await disconnected;
+
+      expect(response.json().reason).toBe('removed');
+    });
+
+    it('keeps no tombstone when nothing was deleted', async () => {
+      mockDbManager.deleteUserSession.mockResolvedValueOnce(false);
+
+      await productionManager.disconnectUserSession('not-deleted');
+
+      expect(productionManager.isSessionRemoved('not-deleted')).toBe(false);
+    });
+  });
 });
