@@ -10,6 +10,7 @@ import {
   NORMALIZED_VIDEO_PT_MAIN,
   NORMALIZED_VIDEO_PT_RTX
 } from './sfu/constants';
+import { resolveAudioPayloadType } from './sfu/audio-payload-type';
 import { MediaStreamsInfo } from './media_streams_info';
 import { Log } from './log';
 
@@ -306,7 +307,13 @@ export class Connection {
     }
 
     const audio = this.endpointDescription.audio;
-    const audioPayloadType = audio['payload-type'];
+    // SMB's audio allocation returns both opus and telephone-event (PT 110),
+    // so resolve opus by name rather than assuming a single-codec array — see
+    // resolveAudioPayloadType for the full post-Feb-2024 rationale.
+    const audioPayloadType = resolveAudioPayloadType(audio);
+    if (!audioPayloadType) {
+      throw new Error('Missing audio payload-type in endpointDescription');
+    }
 
     for (const element of this.mediaStreams.audio.ssrcs) {
       const audioDescription = this.makeMediaDescription('audio');

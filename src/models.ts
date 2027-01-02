@@ -195,7 +195,10 @@ export const SmbEndpointDescription = Type.Object({
   'bundle-transport': Type.Optional(SmbTransport),
   audio: Type.Object({
     ssrcs: Type.Array(Type.Number()),
-    'payload-type': AudioSmbPayloadType,
+    // Optional: current SMB builds send `payload-types` and omit the singular
+    // field (finos/SymphonyMediaBridge#352). Read via resolveAudioPayloadType.
+    'payload-type': Type.Optional(AudioSmbPayloadType),
+    'payload-types': Type.Optional(Type.Array(AudioSmbPayloadType)),
     'rtp-hdrexts': Type.Array(SmbRtpHeaderExtension)
   }),
 
@@ -234,7 +237,10 @@ export type SmbVideoStream = NonNullable<
 export const SmbAudioEndpointDescription = Type.Object({
   audio: Type.Object({
     ssrcs: Type.Array(Type.Number()),
-    'payload-type': AudioSmbPayloadType,
+    // Optional: current SMB builds send `payload-types` and omit the singular
+    // field (finos/SymphonyMediaBridge#352). Read via resolveAudioPayloadType.
+    'payload-type': Type.Optional(AudioSmbPayloadType),
+    'payload-types': Type.Optional(Type.Array(AudioSmbPayloadType)),
     'rtp-hdrexts': Type.Array(SmbRtpHeaderExtension),
     transport: SmbTransport
   }),

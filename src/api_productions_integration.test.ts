@@ -197,7 +197,7 @@ describe('MockSmbProtocol Integration with CoreFunctions', () => {
       expect(endpoint['bundle-transport']).toBeDefined();
       expect(endpoint['bundle-transport']?.ice?.ufrag).toContain('ufrag-');
       expect(endpoint.audio.ssrcs.length).toBeGreaterThan(0);
-      expect(endpoint.audio['payload-type'].name).toBe('opus');
+      expect(endpoint.audio['payload-type']?.name).toBe('opus');
 
       // Endpoint is stored in mock
       const stored = mockSmb.getEndpoint(conferenceId, 'ep-001');

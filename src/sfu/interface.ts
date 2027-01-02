@@ -78,7 +78,10 @@ export interface SfuEndpointDescription {
   'bundle-transport'?: SfuTransport;
   audio: {
     ssrcs: number[];
-    'payload-type': AudioSmbPayloadType;
+    // Optional: current SMB builds send `payload-types` and omit the singular
+    // field (finos/SymphonyMediaBridge#352). Read via resolveAudioPayloadType.
+    'payload-type'?: AudioSmbPayloadType;
+    'payload-types'?: AudioSmbPayloadType[];
     'rtp-hdrexts': SfuRtpHeaderExtension[];
   };
   video?: {
