@@ -10,6 +10,7 @@ import {
   NORMALIZED_VIDEO_PT_MAIN,
   NORMALIZED_VIDEO_PT_RTX
 } from './sfu/constants';
+import { resolveAudioPayloadType } from './sfu/audio-payload-type';
 import { MediaStreamsInfo } from './media_streams_info';
 import { Log } from './log';
 
@@ -306,12 +307,10 @@ export class Connection {
     }
 
     const audio = this.endpointDescription.audio;
-    // SMB builds after Feb 2024 (finos/SymphonyMediaBridge#352) emit a
-    // `payload-types` array instead of a single `payload-type` object. Prefer
-    // the array form (audio carries a single codec, so take the first entry)
-    // and fall back to the legacy single field for older bridges.
-    const audioPayloadType =
-      audio['payload-types']?.[0] ?? audio['payload-type'];
+    // SMB's audio allocation returns both opus and telephone-event (PT 110),
+    // so resolve opus by name rather than assuming a single-codec array — see
+    // resolveAudioPayloadType for the full post-Feb-2024 rationale.
+    const audioPayloadType = resolveAudioPayloadType(audio);
     if (!audioPayloadType) {
       throw new Error('Missing audio payload-type in endpointDescription');
     }

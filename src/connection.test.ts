@@ -359,7 +359,7 @@ describe('Connection', () => {
 
     it('should include fmtp when payload parameters exist', () => {
       const endpoint = createEndpointDescription();
-      endpoint.audio['payload-type'].parameters = {
+      endpoint.audio['payload-type']!.parameters = {
         minptime: '10',
         useinbandfec: '1'
       };
@@ -461,9 +461,9 @@ describe('Connection', () => {
 
   describe('audio payload-types[] (post-Feb-2024 SMB)', () => {
     it('should read the payload-type from the payload-types[] array when the singular field is absent', () => {
-      // New SMB emits `payload-types` and omits `payload-type`. The cast
-      // represents the wire shape the (still singular-typed) interface does
-      // not model as the only field.
+      // New SMB emits `payload-types` and omits `payload-type`. The real audio
+      // allocation returns [opus, telephone-event]; opus must be selected by
+      // name, not array position.
       const endpoint = createEndpointDescription({
         audio: {
           ssrcs: [],
@@ -473,11 +473,17 @@ describe('Connection', () => {
               name: 'opus',
               clockrate: 48000,
               channels: 2,
+              parameters: { minptime: '10', useinbandfec: '1' }
+            },
+            {
+              id: 110,
+              name: 'telephone-event',
+              clockrate: 48000,
               parameters: {} as any
             }
           ],
           'rtp-hdrexts': []
-        } as any
+        }
       });
 
       const conn = new Connection(

@@ -215,7 +215,156 @@ describe('CoreFunctions SDP Tests', () => {
       );
 
       const configured = mockSmb.getEndpoint(confId, 'ep-6');
-      expect(configured?.audio['payload-type'].id).toBe(111);
+      expect(configured?.audio['payload-type']?.id).toBe(111);
+    });
+
+    // ── SMB payload-types[] audio resolution (issue #471) ──────────────
+    //
+    // SMB builds after Feb 2024 (finos/SymphonyMediaBridge#352) send a
+    // `payload-types` array and omit the singular `payload-type`. The offer
+    // PT must be written onto the resolved entry regardless of which shape
+    // the bridge used; reading an absent singular field is the crash the fix
+    // addresses. These cover the configure path directly (connection.test.ts
+    // covers the offer-generation path).
+
+    test('sets payload-types[0].id from offer when only payload-types is present', async () => {
+      const confId = await mockSmb.allocateConference(smbUrl, smbKey);
+      const endpoint = createMockEndpointDescription();
+      // Post-Feb-2024 shape: only the array, no singular field.
+      delete endpoint.audio['payload-type'];
+      endpoint.audio['payload-types'] = [
+        {
+          id: 96,
+          name: 'opus',
+          clockrate: 48000,
+          channels: 2,
+          parameters: { minptime: '10', useinbandfec: '1' },
+          'rtcp-fbs': []
+        }
+      ];
+      const offer = audioOnlyOffer();
+
+      // Must not throw (previously TypeError reading undefined payload-type).
+      await coreFunctions.configureEndpointForWhipWhep(
+        offer,
+        endpoint,
+        mockSmb,
+        smbUrl,
+        smbKey,
+        confId,
+        'ep-pt-array'
+      );
+
+      const configured = mockSmb.getEndpoint(confId, 'ep-pt-array');
+      expect(configured?.audio['payload-type']).toBeUndefined();
+      expect(configured?.audio['payload-types']?.[0].id).toBe(111);
+    });
+
+    test('updates the payload-types[] entry when both it and the singular field are present', async () => {
+      const confId = await mockSmb.allocateConference(smbUrl, smbKey);
+      const endpoint = createMockEndpointDescription();
+      // Legacy singular field carries a decoy PT; the array carries opus.
+      endpoint.audio['payload-type'] = {
+        id: 9,
+        name: 'opus',
+        clockrate: 48000,
+        channels: 2,
+        parameters: { minptime: '10', useinbandfec: '1' },
+        'rtcp-fbs': []
+      };
+      endpoint.audio['payload-types'] = [
+        {
+          id: 96,
+          name: 'opus',
+          clockrate: 48000,
+          channels: 2,
+          parameters: { minptime: '10', useinbandfec: '1' },
+          'rtcp-fbs': []
+        }
+      ];
+      const offer = audioOnlyOffer();
+
+      await coreFunctions.configureEndpointForWhipWhep(
+        offer,
+        endpoint,
+        mockSmb,
+        smbUrl,
+        smbKey,
+        confId,
+        'ep-pt-both'
+      );
+
+      const configured = mockSmb.getEndpoint(confId, 'ep-pt-both');
+      // The array (preferred) entry is updated to the offer PT.
+      expect(configured?.audio['payload-types']?.[0].id).toBe(111);
+      // The singular decoy is left untouched.
+      expect(configured?.audio['payload-type']?.id).toBe(9);
+    });
+
+    test('selects opus by name, not array position, from payload-types[]', async () => {
+      const confId = await mockSmb.allocateConference(smbUrl, smbKey);
+      const endpoint = createMockEndpointDescription();
+      delete endpoint.audio['payload-type'];
+      // Real SMB audio allocation returns [opus, telephone-event]; guard
+      // against a regression to [0] by listing telephone-event first.
+      endpoint.audio['payload-types'] = [
+        {
+          id: 110,
+          name: 'telephone-event',
+          clockrate: 48000,
+          parameters: {},
+          'rtcp-fbs': []
+        },
+        {
+          id: 96,
+          name: 'opus',
+          clockrate: 48000,
+          channels: 2,
+          parameters: { minptime: '10', useinbandfec: '1' },
+          'rtcp-fbs': []
+        }
+      ];
+      const offer = audioOnlyOffer();
+
+      await coreFunctions.configureEndpointForWhipWhep(
+        offer,
+        endpoint,
+        mockSmb,
+        smbUrl,
+        smbKey,
+        confId,
+        'ep-pt-opus'
+      );
+
+      const configured = mockSmb.getEndpoint(confId, 'ep-pt-opus');
+      const pts = configured?.audio['payload-types'];
+      const opus = pts?.find((pt) => pt.name === 'opus');
+      const tev = pts?.find((pt) => pt.name === 'telephone-event');
+      // Offer PT lands on opus, not the first (telephone-event) entry.
+      expect(opus?.id).toBe(111);
+      expect(tev?.id).toBe(110);
+    });
+
+    test('throws when neither payload-type nor payload-types is present', async () => {
+      const confId = await mockSmb.allocateConference(smbUrl, smbKey);
+      const endpoint = createMockEndpointDescription();
+      delete endpoint.audio['payload-type'];
+      delete endpoint.audio['payload-types'];
+      const offer = audioOnlyOffer();
+
+      await expect(
+        coreFunctions.configureEndpointForWhipWhep(
+          offer,
+          endpoint,
+          mockSmb,
+          smbUrl,
+          smbKey,
+          confId,
+          'ep-pt-none'
+        )
+      ).rejects.toThrow(
+        'Audio endpoint-description has no payload-type or payload-types[]'
+      );
     });
 
     test('extracts audio rtp header extensions', async () => {
