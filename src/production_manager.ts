@@ -15,6 +15,10 @@ import { ISmbProtocol } from './smb';
 
 const SESSION_INACTIVE_THRESHOLD = 60_000;
 const SESSION_EXPIRED_THRESHOLD = 100_000; // used to exclude sessions from being returned to client
+// How long a deliberately removed session is remembered, so that its client is
+// told it was removed. Well above the ~10 s heartbeat cadence, since browsers
+// can throttle timers in background tabs to one per minute.
+const REMOVED_SESSION_TTL = 5 * 60_000;
 
 // Sessions are changed from active to inactive after a minute, and are marked as expired after ~100 s.
 // Long-term pruning now happens via the Mongo TTL index configured with SESSION_PRUNE_SECONDS in mongodb.ts.
@@ -36,6 +40,8 @@ export class ProductionManager extends EventEmitter {
   private userSessions: Record<string, UserSession>;
   private dbManager: DbManager;
   private whipRetries: Record<string, number> = {};
+  // sessionId -> time of removal. In memory only, see disconnectUserSession.
+  private removedSessions = new Map<string, number>();
   private static readonly WHIP_EXPIRE_CONSECUTIVE_MISSES = parseInt(
     process.env.WHIP_EXPIRE_CONSECUTIVE_MISSES ?? '3',
     10
@@ -505,6 +511,9 @@ export class ProductionManager extends EventEmitter {
     sessionId: string,
     includeBuffer = false
   ): Promise<boolean> {
+    // A late heartbeat must not revive a removed session.
+    if (this.isSessionRemoved(sessionId)) return false;
+
     const lastSeen = includeBuffer ? Date.now() + 10_000 : Date.now();
     // Only a transition from inactive/expired to active is observable by
     // clients; a plain heartbeat on an active session must not wake every
@@ -516,6 +525,8 @@ export class ProductionManager extends EventEmitter {
       isActive: true,
       isExpired: false
     });
+    // The session may have been removed while the update was in flight.
+    if (this.isSessionRemoved(sessionId)) return false;
     if (ok) {
       if (this.userSessions[sessionId]) {
         this.userSessions[sessionId].lastSeen = lastSeen;
@@ -612,9 +623,24 @@ export class ProductionManager extends EventEmitter {
    * the kicked client cannot resurrect it: `updateSession` on a missing
    * document returns false, which makes the heartbeat route respond 410 and
    * the client tear itself down.
+   *
+   * A short-lived tombstone is kept so the heartbeat route can tell this apart
+   * from a session lost for any other reason, and the client does not rejoin.
+   * The tombstone is held in memory, so it does not survive a manager restart
+   * and is not shared between manager instances.
    */
   async disconnectUserSession(sessionId: string): Promise<boolean> {
-    const ok = await this.dbManager.deleteUserSession(sessionId);
+    // Recorded before the delete so a concurrent heartbeat cannot observe the
+    // session as gone without also seeing that it was removed.
+    const alreadyRemoved = this.isSessionRemoved(sessionId);
+    this.pruneRemovedSessions();
+    this.removedSessions.set(sessionId, Date.now());
+    let ok = false;
+    try {
+      ok = await this.dbManager.deleteUserSession(sessionId);
+    } finally {
+      if (!ok && !alreadyRemoved) this.removedSessions.delete(sessionId);
+    }
     if (sessionId in this.userSessions) {
       delete this.userSessions[sessionId];
     }
@@ -622,6 +648,21 @@ export class ProductionManager extends EventEmitter {
       this.emit('users:change');
     }
     return ok;
+  }
+
+  /** True if the session was deliberately removed within the tombstone TTL. */
+  isSessionRemoved(sessionId: string): boolean {
+    const removedAt = this.removedSessions.get(sessionId);
+    return (
+      removedAt !== undefined && Date.now() - removedAt < REMOVED_SESSION_TTL
+    );
+  }
+
+  private pruneRemovedSessions(): void {
+    const cutoff = Date.now() - REMOVED_SESSION_TTL;
+    for (const [sessionId, removedAt] of this.removedSessions) {
+      if (removedAt <= cutoff) this.removedSessions.delete(sessionId);
+    }
   }
 
   async getUsersForLine(

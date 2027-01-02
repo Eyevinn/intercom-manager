@@ -107,6 +107,7 @@ const mockProductionManager = {
     if (!found) throw new Error(`Line ${id} not found`);
     return found;
   }),
+  isSessionRemoved: jest.fn().mockReturnValue(false),
   updateUserLastSeen: jest.fn().mockReturnValue(true),
   updateUserEndpoint: jest.fn().mockResolvedValue(undefined),
   updateSessionHasVideo: jest.fn().mockResolvedValue(undefined),

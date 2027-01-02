@@ -183,6 +183,7 @@ const mockProductionManager = {
     return found;
   }),
   clearWhepSourceIfPinned: jest.fn().mockResolvedValue(undefined),
+  isSessionRemoved: jest.fn().mockReturnValue(false),
   updateUserLastSeen: jest
     .fn()
     .mockImplementation((sessionId: string) => sessionId === 'alive-session'),
