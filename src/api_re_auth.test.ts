@@ -228,7 +228,7 @@ describe('reAuth api', () => {
     expect(response.json()).toEqual({ success: true });
     expect(response.json().token).toBeUndefined();
     expect(String(response.headers['set-cookie'])).toContain(
-      'eyevinn-intercom-manager.prod.sat=Bearer%20a-new-sat-token'
+      'eyevinn-intercom-manager.sat=Bearer%20a-new-sat-token'
     );
   });
 
@@ -378,5 +378,108 @@ describe('reAuth without an OSC_ACCESS_TOKEN (#228)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     await server.close();
+  });
+});
+
+// Regression guard for #468: the renewed SAT must be stored under the fixed
+// cookie name the OSC auth wall actually reads — `eyevinn-intercom-manager.sat`
+// — regardless of OSC_ENVIRONMENT. An environment-suffixed name (the #371/#372
+// regression, e.g. `eyevinn-intercom-manager.prod-se.sat`) is ignored by the
+// wall, so reauth renews nothing and the next request gets 401.
+describe('reAuth cookie name honoured by the OSC auth wall (#468)', () => {
+  const originalToken = process.env.OSC_ACCESS_TOKEN;
+  const originalEnvironment = process.env.OSC_ENVIRONMENT;
+  const originalFetch = global.fetch;
+
+  const VALID_JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.dummy-signature';
+
+  afterEach(() => {
+    process.env.OSC_ACCESS_TOKEN = originalToken;
+    if (originalEnvironment === undefined) {
+      delete process.env.OSC_ENVIRONMENT;
+    } else {
+      process.env.OSC_ENVIRONMENT = originalEnvironment;
+    }
+    global.fetch = originalFetch;
+    jest.resetModules();
+    jest.restoreAllMocks();
+  });
+
+  // api_re_auth reads OSC_ACCESS_TOKEN / OSC_ENVIRONMENT at module load, so load
+  // a fresh copy of the plugin with the desired environment configured. The real
+  // @fastify/cookie plugin cannot be loaded standalone under this Jest config
+  // (see api_rate_limit.test.ts), so decorate reply.cookie with a recorder and
+  // assert on the cookie name the handler passes to it.
+  const createReAuthServerInEnvironment = async (environment: string) => {
+    process.env.OSC_ACCESS_TOKEN = VALID_JWT;
+    process.env.OSC_ENVIRONMENT = environment;
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({ token: 'a-new-sat-token' })
+    });
+    global.fetch = fetchMock as unknown as typeof global.fetch;
+    let apiReAuth: any;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      apiReAuth = require('./api_re_auth').default;
+    });
+    const cookieCalls: Array<{ name: string; value: string }> = [];
+    const fastify = Fastify();
+    fastify.decorateReply(
+      'cookie',
+      function (this: any, name: string, value: string) {
+        cookieCalls.push({ name, value });
+        return this;
+      }
+    );
+    fastify.register(apiReAuth, { prefix: 'api/v1' });
+    await fastify.ready();
+    return { fastify, cookieCalls };
+  };
+
+  test('sets the fixed eyevinn-intercom-manager.sat cookie in prod', async () => {
+    const { fastify, cookieCalls } = await createReAuthServerInEnvironment(
+      'prod'
+    );
+
+    const response = await fastify.inject({
+      method: 'GET',
+      url: '/api/v1/reauth'
+    });
+
+    expect(response.statusCode).toBe(200);
+    // AC1: the cookie the auth wall honours is set, so a request carrying only
+    // this reauth-issued cookie is accepted on its next request.
+    expect(cookieCalls).toHaveLength(1);
+    expect(cookieCalls[0].name).toBe('eyevinn-intercom-manager.sat');
+    expect(cookieCalls[0].value).toBe('Bearer a-new-sat-token');
+
+    await fastify.close();
+  });
+
+  test('does not environment-suffix the cookie name on a cluster OSC_ENVIRONMENT', async () => {
+    // docker-entrypoint derives OSC_ENVIRONMENT as a per-cluster name such as
+    // `prod-se` on the Elastx cluster. The #371/#372 regression produced
+    // `eyevinn-intercom-manager.prod-se.sat`, which the auth wall ignored (the
+    // exact 401 reported in #468).
+    const { fastify, cookieCalls } = await createReAuthServerInEnvironment(
+      'prod-se'
+    );
+
+    const response = await fastify.inject({
+      method: 'GET',
+      url: '/api/v1/reauth'
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(cookieCalls).toHaveLength(1);
+    // The legacy share-link cookie name is honoured, and the broken
+    // environment-suffixed name is NOT used.
+    expect(cookieCalls[0].name).toBe('eyevinn-intercom-manager.sat');
+    expect(cookieCalls[0].name).not.toContain('prod-se');
+
+    await fastify.close();
   });
 });
